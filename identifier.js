@@ -244,24 +244,25 @@ function identifications(message) {
   identSynchroniser();
 }
 
-/* Carte de l'accueil : mène à l'écran, dit s'il y a des réponses à ranger. */
-function carteIdentif() {
+/* Barre de l'accueil (choix de Quentin, Q-016) : icône appareil photo à gauche de la roue, pastille rouge = réponses à ranger. */
+function boutonIdentif() {
   const reponses = DEMANDES.filter((d) => d.etat === "repondue").length;
   const attente = DEMANDES.filter((d) => d.etat === "a_envoyer" || d.etat === "envoyee").length;
-  const sous = reponses ? `${reponses} réponse${reponses > 1 ? "s" : ""} à ranger` : attente ? `${attente} photo${attente > 1 ? "s" : ""} en cours` : "Une bête inconnue ? Envoie sa photo.";
-  return `<a class="installer identif ${reponses ? "nouveau" : ""}" href="#/identifications"><div><b>📷 Identifier un animal</b><span>${esc(sous)}</span></div></a>`;
+  const etat = reponses ? `${reponses} réponse${reponses > 1 ? "s" : ""} à ranger` : attente ? `${attente} photo${attente > 1 ? "s" : ""} en cours` : "";
+  return `<a class="rouage identif" href="#/identifications" aria-label="Identifier un animal${etat ? " (" + etat + ")" : ""}">${ico("appareil_photo")}${reponses ? `<span class="pastille">${reponses}</span>` : ""}</a>`;
 }
 
-/* Réglages : état de la boîte. */
-function blocIdentif() {
-  return `<div class="bloc"><h4>Identification</h4><p>${jetonBoite() ? "Ce téléphone est relié à la boîte d'identification." : "Pas encore relié : scanne le QR de la boîte avec ce téléphone."}</p>
-    ${jetonBoite() ? `<button class="btn petit" id="id-tester">Tester la boîte</button><div class="msg" id="id-msg-test"></div>` : ""}</div>`;
+/* Réglages : ligne « Boîte d'identification » (état dans la ligne, un toucher teste la boîte). */
+function ligneBoite() {
+  return `<button class="lig" id="id-tester" type="button"><span class="lig-ico">${ico("appareil_photo")}</span>
+    <span class="lig-txt"><b>Boîte d'identification</b><span class="lig-sous" id="id-msg-test">${jetonBoite() ? "Reliée à ce téléphone · toucher pour tester" : "Pas reliée : scanne son QR avec ce téléphone"}</span></span><span class="lig-fleche"></span></button>`;
 }
 function brancherBlocIdentif() {
   const b = document.getElementById("id-tester");
   if (!b) return;
   b.onclick = async () => {
     const m = document.getElementById("id-msg-test");
+    if (!jetonBoite()) { m.textContent = "Ouvre l'appareil photo du téléphone et scanne le QR de la boîte."; return; }
     m.textContent = "Test…";
     try { const e = await appelBoite("GET", "/etat"); m.textContent = "La boîte répond" + (e && e.role === "tel" ? " et reconnaît ce téléphone." : "."); }
     catch (e) { m.textContent = e.statut === 401 ? "La boîte ne reconnaît pas ce téléphone : rescanne le QR." : e.statut ? "La boîte répond mal : " + e.message : "Pas de réseau, ou boîte injoignable."; }

@@ -149,10 +149,10 @@ function accueil() {
       <button class="vol ${cours ? "on" : ""}" data-c="${c.id}" aria-pressed="${cours}" aria-label="Voyage en cours : ${esc(c.nom)}" title="Voyage en cours">${ico("voyage")}</button></div>`;
   }).join("");
   app.innerHTML = `<div class="barre"><div class="gros"><h1>${ico("rose_des_vents", "rose")}Mes carnets de voyage</h1><div class="sous manu">toutes les bêtes croisées en route</div></div>
-      <a class="rouage" href="#/reglages" aria-label="Réglages">${ico("reglages")}</a></div>
+      ${boutonIdentif()}<a class="rouage" href="#/reglages" aria-label="Réglages">${ico("reglages")}</a></div>
     <div class="total"><b>${pctAff(vusTotal, total)} %</b><span>${vusTotal} espèce${vusTotal > 1 ? "s" : ""} observée${vusTotal > 1 ? "s" : ""} sur ${total}</span></div>
     <div class="jauge grande"><i style="width:${ratio(vusTotal, total)}%"></i></div>
-    <div class="aide">Touche ${ico("voyage", "mini")} sur un carnet pour dire que tu y voyages : il passe en haut.</div><div data-inst></div>${carteIdentif()}${cartes}`;
+    <div class="aide">Touche ${ico("voyage", "mini")} sur un carnet pour dire que tu y voyages : il passe en haut.</div><div data-inst></div>${cartes}`;
   app.querySelectorAll(".vol").forEach((b) => b.onclick = () => { definirEnCours(b.dataset.c); accueil(); });
   afficherInstall();
 }
@@ -263,23 +263,38 @@ function reglages() {
   fond("accueil");
   const nb = Object.keys(vus()).length;
   app.innerHTML = `<div class="barre"><a class="retour" href="#/" aria-label="Retour">${RETOUR}</a><div class="gros"><h1>Réglages</h1></div></div>
-    <div class="bloc"><h4>Mes observations</h4><p>${nb} animal${nb > 1 ? "ux" : ""} coché${nb > 1 ? "s" : ""}. Les coches sont gardées sur ce téléphone. Pense à faire une sauvegarde de temps en temps, surtout avant de changer de téléphone ou d'effacer les données du navigateur.</p>
-      <button class="btn petit" id="sauve">Sauvegarder mes coches</button>
-      <button class="btn petit" id="restaure">Restaurer une sauvegarde</button>
+    <h2 class="grp">Mes coches</h2>
+    <div class="liste">
+      <button class="lig" id="sauve" type="button"><span class="lig-ico">${ico("vu")}</span>
+        <span class="lig-txt"><b>Sauvegarder mes coches</b><span class="lig-sous" id="msg1">${nb} anima${nb > 1 ? "ux" : "l"} · un fichier à garder, avant de changer de téléphone</span></span><span class="lig-fleche"></span></button>
+      <button class="lig" id="restaure" type="button"><span class="lig-ico">${ico("retour")}</span>
+        <span class="lig-txt"><b>Restaurer une sauvegarde</b><span class="lig-sous" id="msg1r">Reprendre les coches d'un fichier</span></span><span class="lig-fleche"></span></button>
       <input type="file" id="fichier" accept="application/json,.json" hidden>
-      <div class="msg" id="msg1"></div></div>
-    ${blocIdentif()}
-    <div class="bloc"><h4>Hors ligne</h4><p>L'appli marche sans réseau. Pour être sûre d'avoir toutes les photos en voyage, télécharge-les une fois avec le Wi-Fi.</p>
-      <button class="btn petit" id="photos">Télécharger toutes les photos</button>
-      <progress id="prog" value="0" max="1" hidden></progress><div class="msg" id="msg2"></div></div>
+    </div>
+    <h2 class="grp">Pour le voyage</h2>
+    <div class="liste">
+      <button class="lig" id="photos" type="button"><span class="lig-ico">${ico("telecharger")}</span>
+        <span class="lig-txt"><b>Photos hors ligne</b><span class="lig-sous" id="msg2">À télécharger une fois, avec le Wi-Fi</span></span><span class="lig-fleche"></span></button>
+      <progress id="prog" value="0" max="1" hidden></progress>
+      ${ligneBoite()}
+    </div>
     <div class="bloc" data-inst-bloc><h4>Installer l'appli</h4><div data-inst></div></div>
-    <div class="bloc"><h4>Thème</h4><p>Change l'ambiance de l'appli. « Carnet de naturaliste » est le style d'origine.</p>
-      <select class="choix" id="theme" aria-label="Thème"></select></div>
-    <div class="bloc"><h4>Mise à jour</h4><p>L'appli cherche toute seule une nouvelle version quand tu l'ouvres, et te prévient. Tu peux aussi la chercher toi-même.</p>
-      <button class="btn petit" id="maj">Chercher une mise à jour</button><div class="msg" id="msg3"></div>
-      <p class="petite">Version installée : <span id="vinst">${esc(self.VERSION || "dev")}</span></p></div>
-    <div class="bloc"><h4>À propos</h4><p>${ESP.length} animaux, ${CARNETS.length} carnets.</p>
-      <p class="petite">Les fiches ont été rédigées sans source vérifiée : elles peuvent contenir des erreurs. Photos : iNaturalist, licences libres, auteurs crédités sous chaque photo. Version ${esc(self.VERSION || "dev")}.</p></div>`;
+    <h2 class="grp">L'appli</h2>
+    <div class="liste">
+      <label class="lig"><span class="lig-ico">${ico("rose_des_vents")}</span>
+        <span class="lig-txt"><b>Thème</b><span class="lig-sous" id="theme-nom"></span></span><span class="lig-fleche"></span>
+        <select id="theme" aria-label="Thème"></select></label>
+      <button class="lig" id="maj" type="button"><span class="lig-ico">${ico("reglages")}</span>
+        <span class="lig-txt"><b>Mise à jour</b><span class="lig-sous" id="msg3">Version <span id="vinst">${esc(self.VERSION || "dev")}</span> · cherchée à chaque ouverture, toucher pour chercher</span></span><span class="lig-fleche"></span></button>
+      <button class="lig" id="apropos" type="button" aria-expanded="false"><span class="lig-ico">${ico("saviez_vous")}</span>
+        <span class="lig-txt"><b>À propos</b><span class="lig-sous">${ESP.length} animaux, ${CARNETS.length} carnets, crédits photos</span></span><span class="lig-fleche"></span></button>
+      <div class="lig-detail" id="apropos-txt" hidden><p>Les noms, la présence dans les pays et le statut de conservation sont contrôlés sur des bases publiques ; les tailles et les signes de reconnaissance ne le sont pas encore, une fiche peut se tromper. Photos : iNaturalist, licences libres, auteurs crédités sous chaque photo.</p>
+        <p>Version ${esc(self.VERSION || "dev")}.</p></div>
+    </div>`;
+  document.getElementById("apropos").onclick = (ev) => {
+    const t = document.getElementById("apropos-txt"), ouvre = t.hidden;
+    t.hidden = !ouvre; ev.currentTarget.setAttribute("aria-expanded", String(ouvre));
+  };
   document.getElementById("sauve").onclick = async () => {
     document.getElementById("msg1").textContent = "Préparation…";
     const photos = await photosPourSauvegarde();   // photos rangées par « Identifier », gardées dans le fichier
@@ -300,19 +315,19 @@ function reglages() {
       ecrireVus(m);
       if (d.encours && !enCours && CARNETS.some((c) => c.id === d.encours)) definirEnCours(d.encours);
       const nPhotos = await restaurerPhotos(d.photos);
-      document.getElementById("msg1").textContent = ajoutes + " observation" + (ajoutes > 1 ? "s" : "") + " récupérée" + (ajoutes > 1 ? "s" : "") + (nPhotos ? ", " + nPhotos + " photo" + (nPhotos > 1 ? "s" : "") : "") + ".";
-    } catch (err) { document.getElementById("msg1").textContent = "Ce fichier n'est pas une sauvegarde valide."; }
+      document.getElementById("msg1r").textContent = ajoutes + " observation" + (ajoutes > 1 ? "s" : "") + " récupérée" + (ajoutes > 1 ? "s" : "") + (nPhotos ? ", " + nPhotos + " photo" + (nPhotos > 1 ? "s" : "") : "") + ".";
+    } catch (err) { document.getElementById("msg1r").textContent = "Ce fichier n'est pas une sauvegarde valide."; }
   };
   document.getElementById("photos").onclick = telechargerPhotos;
   brancherBlocIdentif();
   afficherInstall();
   const blocInst = document.querySelector("[data-inst-bloc]");
   if (blocInst && dejaInstallee()) blocInst.remove();   // installée : on n'en parle plus
-  remplirThemes(document.getElementById("theme"));
-  document.getElementById("maj").onclick = () => {
-    const b = document.getElementById("maj"); b.textContent = "Vérification…";
-    chercherMaj(true).then(() => { const x = document.getElementById("maj"); if (x) x.textContent = "Chercher une mise à jour"; });
-  };
+  const selTheme = document.getElementById("theme");
+  remplirThemes(selTheme);
+  const nomTheme = () => { const o = selTheme.options[selTheme.selectedIndex]; document.getElementById("theme-nom").textContent = o ? o.textContent.replace(/ \(par défaut\)$/, "") : ""; };
+  nomTheme(); selTheme.addEventListener("change", nomTheme);
+  document.getElementById("maj").onclick = () => { messageMaj("Vérification…"); chercherMaj(true); };
   versionInstallee().then((v) => { const e = document.getElementById("vinst"); if (e && v) e.textContent = v; });
 }
 
@@ -348,6 +363,19 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 
+/* Animaux de ses photos de voyage (champ « pc » = date de la coche) : cochés d'office, une seule fois chacun.
+   La liste des espèces déjà passées est gardée : une coche retirée ensuite ne revient pas, une coche déjà là n'est pas touchée. */
+function precocher() {
+  let faits = [];
+  try { faits = JSON.parse(localStorage.getItem("carnet.precoche") || "[]") || []; } catch (e) { return; }
+  const a = ESP.filter((e) => e.pc && !faits.includes(e.id));
+  if (!a.length) return;
+  const v = { ...vus() };
+  for (const e of a) if (!v[e.id]) v[e.id] = { date: e.pc, note: "" };
+  ecrireVus(v);
+  try { localStorage.setItem("carnet.precoche", JSON.stringify(faits.concat(a.map((e) => e.id)))); } catch (e) { /* refait à la prochaine ouverture, sans doublon */ }
+}
+
 async function demarrer() {
   try {
     const r = await fetch("data/especes.json");
@@ -357,6 +385,7 @@ async function demarrer() {
     return;
   }
   PAR_ID = Object.fromEntries(ESP.map((e) => [e.id, e]));
+  precocher();
   await identRecharger();   // photos rangées et demandes en cours (identifier.js)
   route();
   identDemarrer();
