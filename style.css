@@ -330,4 +330,21 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 :root[data-pays="irlande"]:not([data-theme])        { --papier: #e7f1e6; --papier-fonce: #cfe3cc; --vert: #2f7a45; }
 :root[data-pays="etats_unis"]:not([data-theme])     { --papier: #f3e8e6; --papier-fonce: #e7d2cf; --vert: #a03a3a; }
 
+/* Identifier (identifier.js) : carte de l'accueil, écran des demandes */
+a.identif { text-decoration: none; color: inherit; border-style: solid; }
+a.identif.nouveau { border-width: 2px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--vert) 25%, transparent); }
+.ident { display: flex; gap: 12px; align-items: flex-start; }
+.ident-photos { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.ident-photos img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; display: block; }
+.ident-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ident-txt b { font-family: var(--titre); font-size: 17px; }
+.ident-txt span { font-size: 15px; color: var(--encre-douce); }
+.ident-txt .ident-err { color: #a03a3a; }
+.ident-rep { margin: 2px 0; padding-left: 18px; font-size: 16px; }
+.ident-rep a { color: inherit; font-weight: 600; }
+.ident-note { margin: 2px 0; font-size: 15px; }
+.ident .btn.petit { margin: 6px 0 0; }
+.lien-petit { align-self: flex-start; background: none; border: 0; padding: 4px 0; color: var(--encre-douce); text-decoration: underline; font: inherit; font-size: 14px; cursor: pointer; }
+.bloc label.petite { display: block; margin-top: 6px; }
+
 /* TEMPORAIRE : tri des photos (à retirer avec le mode) */

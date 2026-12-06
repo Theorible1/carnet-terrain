@@ -97,14 +97,14 @@ const sans = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
 
 function vignette(e) {
   const g = groupeInfo(e.groupe);
-  const ph = e.photos || [];
+  const ph = (e.photos || []).length ? e.photos : mesPhotos(e.id);
   const p = ph.find((x) => !x.e) || ph[0]; /* catalogue : photo de référence d'abord (cadres réguliers) */
   return p ? `<img src="${esc(p.f)}" alt="${esc(e.nom_fr)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('img'),{className:'embleme',src:'icones/${g.id}.svg',alt:''}))">` : `<img class="embleme" src="icones/${g.id}.svg" alt="">`;
 }
 
 /* Photos de la fiche : défilement horizontal au doigt, points, auteur de la photo affichée. */
 function galerie(e) {
-  const ph = e.photos || [];
+  const ph = [...mesPhotos(e.id), ...(e.photos || [])];   /* photos rangées par « Identifier » en tête (identifier.js) */
   if (!ph.length) return { html: `<div class="photo"><span class="coin a"></span><span class="coin b"></span><img class="embleme" src="icones/${groupeInfo(e.groupe).id}.svg" alt=""></div><div class="credit"></div>` };
   const imgs = ph.map((p, i) => `<img${p.e ? ' class="entiere"' : ""} src="${esc(p.f)}" alt="${esc(e.nom_fr)}, photo ${i + 1}" ${i ? 'loading="lazy"' : ""}>`).join("");
   const points = ph.length > 1 ? `<div class="points">${ph.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : "";
@@ -152,7 +152,7 @@ function accueil() {
       <a class="rouage" href="#/reglages" aria-label="Réglages">${ico("reglages")}</a></div>
     <div class="total"><b>${pctAff(vusTotal, total)} %</b><span>${vusTotal} espèce${vusTotal > 1 ? "s" : ""} observée${vusTotal > 1 ? "s" : ""} sur ${total}</span></div>
     <div class="jauge grande"><i style="width:${ratio(vusTotal, total)}%"></i></div>
-    <div class="aide">Touche ${ico("voyage", "mini")} sur un carnet pour dire que tu y voyages : il passe en haut.</div><div data-inst></div>${cartes}`;
+    <div class="aide">Touche ${ico("voyage", "mini")} sur un carnet pour dire que tu y voyages : il passe en haut.</div><div data-inst></div>${carteIdentif()}${cartes}`;
   app.querySelectorAll(".vol").forEach((b) => b.onclick = () => { definirEnCours(b.dataset.c); accueil(); });
   afficherInstall();
 }
@@ -268,6 +268,7 @@ function reglages() {
       <button class="btn petit" id="restaure">Restaurer une sauvegarde</button>
       <input type="file" id="fichier" accept="application/json,.json" hidden>
       <div class="msg" id="msg1"></div></div>
+    ${blocIdentif()}
     <div class="bloc"><h4>Hors ligne</h4><p>L'appli marche sans réseau. Pour être sûre d'avoir toutes les photos en voyage, télécharge-les une fois avec le Wi-Fi.</p>
       <button class="btn petit" id="photos">Télécharger toutes les photos</button>
       <progress id="prog" value="0" max="1" hidden></progress><div class="msg" id="msg2"></div></div>
@@ -279,8 +280,10 @@ function reglages() {
       <p class="petite">Version installée : <span id="vinst">${esc(self.VERSION || "dev")}</span></p></div>
     <div class="bloc"><h4>À propos</h4><p>${ESP.length} animaux, ${CARNETS.length} carnets.</p>
       <p class="petite">Les fiches ont été rédigées sans source vérifiée : elles peuvent contenir des erreurs. Photos : iNaturalist, licences libres, auteurs crédités sous chaque photo. Version ${esc(self.VERSION || "dev")}.</p></div>`;
-  document.getElementById("sauve").onclick = () => {
-    const blob = new Blob([JSON.stringify({ appli: "carnet", date: aujourdhui(), vus: vus(), encours: enCours }, null, 1)], { type: "application/json" });
+  document.getElementById("sauve").onclick = async () => {
+    document.getElementById("msg1").textContent = "Préparation…";
+    const photos = await photosPourSauvegarde();   // photos rangées par « Identifier », gardées dans le fichier
+    const blob = new Blob([JSON.stringify({ appli: "carnet", date: aujourdhui(), vus: vus(), encours: enCours, photos }, null, 1)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "mes-observations-" + aujourdhui() + ".json";
     document.body.appendChild(a); a.click(); a.remove();
     document.getElementById("msg1").textContent = "Sauvegarde téléchargée.";
@@ -296,10 +299,12 @@ function reglages() {
       for (const [id, x] of Object.entries(d.vus)) if (PAR_ID[id] && !m[id]) { m[id] = x; ajoutes++; }
       ecrireVus(m);
       if (d.encours && !enCours && CARNETS.some((c) => c.id === d.encours)) definirEnCours(d.encours);
-      document.getElementById("msg1").textContent = ajoutes + " observation" + (ajoutes > 1 ? "s" : "") + " récupérée" + (ajoutes > 1 ? "s" : "") + ".";
+      const nPhotos = await restaurerPhotos(d.photos);
+      document.getElementById("msg1").textContent = ajoutes + " observation" + (ajoutes > 1 ? "s" : "") + " récupérée" + (ajoutes > 1 ? "s" : "") + (nPhotos ? ", " + nPhotos + " photo" + (nPhotos > 1 ? "s" : "") : "") + ".";
     } catch (err) { document.getElementById("msg1").textContent = "Ce fichier n'est pas une sauvegarde valide."; }
   };
   document.getElementById("photos").onclick = telechargerPhotos;
+  brancherBlocIdentif();
   afficherInstall();
   const blocInst = document.querySelector("[data-inst-bloc]");
   if (blocInst && dejaInstallee()) blocInst.remove();   // installée : on n'en parle plus
@@ -338,6 +343,7 @@ function route() {
   if (p[0] === "carnet" && p[1]) return carnet(p[1]);
   if (p[0] === "espece" && p[1]) return fiche(p[1], p[2] || "france");
   if (p[0] === "reglages") return reglages();
+  if (p[0] === "identifications") return identifications();
   accueil();
 }
 window.addEventListener("hashchange", route);
@@ -351,7 +357,9 @@ async function demarrer() {
     return;
   }
   PAR_ID = Object.fromEntries(ESP.map((e) => [e.id, e]));
+  await identRecharger();   // photos rangées et demandes en cours (identifier.js)
   route();
+  identDemarrer();
 }
 /* ---------- installation sur le téléphone ---------- */
 let invitInstall = null;   // événement « beforeinstallprompt » de Chrome, quand il juge l'appli installable
