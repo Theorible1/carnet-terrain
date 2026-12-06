@@ -1,5 +1,5 @@
 "use strict";
-/* Carnet de terrain : appli web hors ligne, sans dépendance.
+/* NAKUNATURATOR 3000 : appli web hors ligne, sans dépendance.
    Données : data/especes.json (fabriqué par outils/construire_appli.py).
    Coches : localStorage, clé "carnet.vus" = { id: { date: "AAAA-MM-JJ", note: "..." } }. */
 

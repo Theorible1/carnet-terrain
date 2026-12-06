@@ -1,6 +1,6 @@
 {
-  "name": "Carnet de terrain",
-  "short_name": "Carnet",
+  "name": "NAKUNATURATOR 3000",
+  "short_name": "NAKUNATURATOR",
   "description": "Mes observations d'animaux en voyage",
   "start_url": "./index.html",
   "scope": "./",
