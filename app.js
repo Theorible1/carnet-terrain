@@ -19,6 +19,7 @@ const GROUPES = [
   { id: "reptiles_amphibiens", nom: "Reptiles et amphibiens", court: "Reptiles" },
   { id: "insectes_araignees", nom: "Insectes et araignées", court: "Insectes" },
   { id: "vie_marine", nom: "Vie marine", court: "Vie marine" },
+  { id: "domestiques", nom: "Animaux domestiques", court: "Domestiques" },
 ];
 const UICN = { LC: "Non menacé", NT: "Quasi menacé", VU: "Vulnérable", EN: "En danger", CR: "En danger critique", DD: "Données insuffisantes", NE: "Non évalué" };
 const RARETE = { commun: "Commun", peu_commun: "Peu commun", rare: "Rare" };
@@ -96,7 +97,8 @@ const sans = (s) => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
 
 function vignette(e) {
   const g = groupeInfo(e.groupe);
-  const p = (e.photos || [])[0];
+  const ph = e.photos || [];
+  const p = ph.find((x) => !x.e) || ph[0]; /* catalogue : photo de référence d'abord (cadres réguliers) */
   return p ? `<img src="${esc(p.f)}" alt="${esc(e.nom_fr)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('img'),{className:'embleme',src:'icones/${g.id}.svg',alt:''}))">` : `<img class="embleme" src="icones/${g.id}.svg" alt="">`;
 }
 
@@ -104,13 +106,20 @@ function vignette(e) {
 function galerie(e) {
   const ph = e.photos || [];
   if (!ph.length) return { html: `<div class="photo"><span class="coin a"></span><span class="coin b"></span><img class="embleme" src="icones/${groupeInfo(e.groupe).id}.svg" alt=""></div><div class="credit"></div>` };
-  const imgs = ph.map((p, i) => `<img src="${esc(p.f)}" alt="${esc(e.nom_fr)}, photo ${i + 1}" ${i ? 'loading="lazy"' : ""}>`).join("");
+  const imgs = ph.map((p, i) => `<img${p.e ? ' class="entiere"' : ""} src="${esc(p.f)}" alt="${esc(e.nom_fr)}, photo ${i + 1}" ${i ? 'loading="lazy"' : ""}>`).join("");
   const points = ph.length > 1 ? `<div class="points">${ph.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : "";
   return { html: `<div class="photo"><span class="coin a"></span><span class="coin b"></span><div class="defile" id="defile">${imgs}</div>${points}</div>
     <div class="credit" id="credit">photo : ${esc(ph[0].c)}${ph.length > 1 ? " · 1/" + ph.length : ""}</div>`, ph };
 }
 function brancherGalerie(ph) {
   const d = document.getElementById("defile");
+  if (d) d.addEventListener("click", (ev) => { /* appui sur une photo : plein écran, un appui de plus la referme */
+    if (ev.target.tagName !== "IMG") return;
+    const v = Object.assign(document.createElement("div"), { className: "plein" });
+    v.appendChild(Object.assign(document.createElement("img"), { src: ev.target.src, alt: ev.target.alt }));
+    v.addEventListener("click", () => v.remove());
+    document.body.appendChild(v);
+  });
   if (!d || !ph || ph.length < 2) return;
   d.addEventListener("scroll", () => {
     const i = Math.max(0, Math.min(ph.length - 1, Math.round(d.scrollLeft / d.clientWidth)));
@@ -154,7 +163,7 @@ function carnet(cid) {
   fond(cid);
   const base = especesDuCarnet(cid);
   const n = compteVus(base);
-  // 6 boutons (Tous + 5 groupes) sur 2 lignes de 3 ; un groupe vide reste affiché (grisé) pour garder la grille.
+  // 8 boutons (Tous + 7 groupes) sur 2 lignes de 4 ; un groupe vide reste affiché (grisé) pour garder la grille.
   const tuiles = [{ id: "tous", court: "Tous" }, ...GROUPES].map((g) => {
     const l = g.id === "tous" ? base : base.filter((e) => e.groupe === g.id);
     return `<button class="groupe ${etat.groupe === g.id ? "on" : ""}" data-g="${g.id}" ${l.length ? "" : "disabled"}><span class="emo">${ico(g.id)}</span><b>${esc(g.court)}</b>${compteVus(l)} / ${l.length}
@@ -324,6 +333,7 @@ async function telechargerPhotos() {
 /* ---------- navigation ---------- */
 function route() {
   const p = location.hash.replace(/^#\/?/, "").split("/");
+  document.querySelectorAll(".plein").forEach((v) => v.remove()); /* photo en plein écran : fermée en changeant d'écran */
   window.scrollTo(0, 0);
   if (p[0] === "carnet" && p[1]) return carnet(p[1]);
   if (p[0] === "espece" && p[1]) return fiche(p[1], p[2] || "france");

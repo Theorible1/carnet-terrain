@@ -47,7 +47,7 @@ h1 { font-size: 30px; }
   background: linear-gradient(var(--papier) 70%, transparent); }
 .retour { font-size: 30px; line-height: 1; padding: 4px 12px 4px 0; color: var(--encre-douce); }
 .barre .gros { flex: 1; min-width: 0; }
-.barre h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.barre h1 { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; } /* noms longs : 2 lignes au lieu de « ... » */
 .rouage { font-size: 22px; padding: 6px; background: none; border: 0; cursor: pointer; }
 hr { border: 0; border-top: 1px dashed var(--trait); margin: 14px 0; }
 
@@ -75,12 +75,12 @@ hr { border: 0; border-top: 1px dashed var(--trait); margin: 14px 0; }
 .chiffres { font-size: 13px; color: var(--encre-douce); margin-top: 4px; }
 
 /* Carnet */
-/* Catégories : 6 boutons sur 2 lignes de 3 (Tous + 5 groupes), la liste démarre juste dessous */
-.groupes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 8px 0 10px; scroll-margin-top: 70px; }
+/* Catégories : 8 boutons sur 2 lignes de 4 (Tous + 7 groupes, Domestiques depuis le 06/12/2026), la liste démarre juste dessous */
+.groupes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 8px 0 10px; scroll-margin-top: 70px; }
 .groupe { background: var(--carte); border: 1px solid var(--trait); border-radius: 10px; padding: 6px 4px 5px;
   font-size: 12px; text-align: center; cursor: pointer; color: var(--encre-douce); line-height: 1.2; }
 .groupe .emo { display: block; font-size: 20px; line-height: 1.1; }
-.groupe b { display: block; font-family: var(--corps); font-size: 13.5px; font-weight: 700; color: var(--encre); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.groupe b { display: block; font-family: var(--corps); font-size: 12px; font-weight: 700; color: var(--encre); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .groupe .jauge { height: 4px; margin: 4px 6px 0; }
 .groupe.on { background: var(--vert); border-color: var(--vert); color: #e6eedc; }
 .groupe.on b { color: #fff; }
@@ -130,6 +130,9 @@ hr { border: 0; border-top: 1px dashed var(--trait); margin: 14px 0; }
   box-shadow: 0 2px 8px rgba(0,0,0,.22); transform: rotate(-1deg); display: flex; align-items: center; justify-content: center;
   font-size: 80px; }
 .photo img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; display: block; flex: none; scroll-snap-align: center; }
+.photo img.entiere { object-fit: contain; background: rgba(0,0,0,.82); } /* ses photos : jamais rognées */
+.plein { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.94); display: flex; align-items: center; justify-content: center; }
+.plein img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .defile { display: flex; width: 100%; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 4px; scrollbar-width: none; }
 .defile::-webkit-scrollbar { display: none; }
 .points { position: absolute; bottom: 8px; left: 0; right: 0; display: flex; justify-content: center; gap: 6px; z-index: 3; pointer-events: none; }
@@ -240,7 +243,7 @@ select.choix { width: 100%; padding: 10px 12px; border: 1px solid var(--trait); 
 /* ===== Direction artistique v2 (22/11/2026) : pastilles plates, Fredoka pour les titres, bannières, grain de papier ===== */
 /* Icônes : pastilles plates en SVG (dossier icones) */
 img.ico { display: inline-block; vertical-align: middle; object-fit: contain; flex: none; }
-.groupe .emo img.ico { width: 42px; height: 42px; margin: 0 auto; }
+.groupe .emo img.ico { width: 36px; height: 36px; margin: 0 auto; }
 .titre-liste img.ico { width: 30px; height: 30px; margin: -4px 6px 0 0; }
 .cadre h4 img.ico, .note h4 img.ico { width: 26px; height: 26px; margin: -3px 6px 0 0; }
 .ligne-info img.ico { width: 28px; height: 28px; }
