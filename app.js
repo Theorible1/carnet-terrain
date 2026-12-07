@@ -40,7 +40,29 @@ function ecrireVus(v) {
   mem = v;
   try { localStorage.setItem("carnet.vus", JSON.stringify(v)); } catch (e) { /* stockage indisponible : on garde en mémoire */ }
 }
+/* Fiches en double fusionnées (06/12/2026) : ancien id -> id gardé. Coches, photos rangées et sauvegardes
+   de l'ancien id passent sur la fiche gardée ; rien n'est perdu. */
+const FUSIONS = { bufo_calamita: "epidalea_calamita", odocoileus_virtualis: "odocoileus_virginianus", neovison_vison: "neogale_vison" };
+const idActuel = (id) => FUSIONS[id] || id;
+function reprendreFusions(v) {
+  const m = { ...v };
+  let change = false;
+  for (const [ancien, garde] of Object.entries(FUSIONS)) {
+    const a = m[ancien];
+    if (!a) continue;
+    const g = m[garde];
+    if (!g) m[garde] = a;
+    else {   // cochée sous les deux : la date la plus ancienne, les deux notes
+      const notes = [g.note, a.note].filter((n) => n && n.trim());
+      m[garde] = { ...g, date: (a.date && a.date < g.date) ? a.date : g.date, note: [...new Set(notes)].join(" ; ") };
+    }
+    delete m[ancien];
+    change = true;
+  }
+  return change ? m : v;
+}
 mem = lireVus();
+{ const r = reprendreFusions(mem); if (r !== mem) ecrireVus(r); }
 const vus = () => mem;
 let enCours = "";
 try { enCours = localStorage.getItem("carnet.encours") || ""; } catch (e) { /* stockage indisponible */ }
@@ -311,7 +333,7 @@ function reglages() {
       if (!d || d.appli !== "carnet" || typeof d.vus !== "object") throw new Error("format");
       const m = { ...vus() };
       let ajoutes = 0;
-      for (const [id, x] of Object.entries(d.vus)) if (PAR_ID[id] && !m[id]) { m[id] = x; ajoutes++; }
+      for (const [ancien, x] of Object.entries(d.vus)) { const id = idActuel(ancien); if (PAR_ID[id] && !m[id]) { m[id] = x; ajoutes++; } }
       ecrireVus(m);
       if (d.encours && !enCours && CARNETS.some((c) => c.id === d.encours)) definirEnCours(d.encours);
       const nPhotos = await restaurerPhotos(d.photos);
@@ -427,7 +449,8 @@ function afficherInstall() {
     };
   });
 }
-window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); invitInstall = e; afficherInstall(); });
+// Chrome n'envoie cette invitation que si l'appli n'est pas installée : la note « installée » est alors périmée (appli désinstallée), on l'efface.
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); invitInstall = e; try { localStorage.removeItem("carnet.installee"); } catch (err) { /* tant pis */ } afficherInstall(); });
 window.addEventListener("appinstalled", () => { try { localStorage.setItem("carnet.installee", "1"); } catch (e) { /* tant pis */ } invitInstall = null; messageInstall = ""; afficherInstall(); });
 
 /* ---------- mises à jour : la nouvelle version s'installe en fond, l'utilisatrice redémarre quand elle veut ---------- */

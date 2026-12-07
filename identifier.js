@@ -61,7 +61,7 @@ async function identRecharger() {
   DEMANDES.sort((a, b) => (a.cree_le < b.cree_le ? 1 : -1));
   MES_PHOTOS.sort((a, b) => (a.date < b.date ? 1 : -1));
   PHOTOS_PAR_ESP = {};
-  for (const p of MES_PHOTOS) for (const id of p.especes || []) (PHOTOS_PAR_ESP[id] = PHOTOS_PAR_ESP[id] || []).push({ f: urlDe(p.blob), c: "ma photo, " + dateFr(p.date), e: 1 });
+  for (const p of MES_PHOTOS) for (const id of new Set((p.especes || []).map(idActuel))) (PHOTOS_PAR_ESP[id] = PHOTOS_PAR_ESP[id] || []).push({ f: urlDe(p.blob), c: "ma photo, " + dateFr(p.date), e: 1 });
 }
 /* Photos rangées par la fonction Identifier : en tête de la galerie de la fiche. */
 const mesPhotos = (id) => PHOTOS_PAR_ESP[id] || [];
@@ -155,7 +155,7 @@ async function nouvelleDemande(fichiers, carnet) {
 const dateLocale = (iso) => { const t = new Date(iso); return isNaN(t) ? aujourdhui() : t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0"); };
 function especesDeLaReponse(d) {
   const res = (d.reponse && d.reponse.resultats) || [];
-  return res.map((r) => ({ photo: r.photo, especes: (r.especes || []).filter((x) => x && PAR_ID[x.id]) }));
+  return res.map((r) => ({ photo: r.photo, especes: (r.especes || []).filter((x) => x).map((x) => ({ ...x, id: idActuel(x.id) })).filter((x) => PAR_ID[x.id]) }));
 }
 async function ranger(d) {
   const jour = dateLocale(d.prise_le);
@@ -283,7 +283,7 @@ async function restaurerPhotos(liste) {
   for (const p of liste) {
     if (!p || !p.id || deja.has(p.id) || typeof p.data !== "string" || !p.data.startsWith("data:image/")) continue;
     const blob = await (await fetch(p.data)).blob();
-    await idbMettre("photos", { id: p.id, blob, especes: (p.especes || []).filter((id) => PAR_ID[id]), date: p.date || aujourdhui() });
+    await idbMettre("photos", { id: p.id, blob, especes: [...new Set((p.especes || []).map(idActuel))].filter((id) => PAR_ID[id]), date: p.date || aujourdhui() });
     n++;
   }
   if (n) await identRecharger();

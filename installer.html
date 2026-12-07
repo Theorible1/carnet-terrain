@@ -40,11 +40,13 @@ function fini() {
   btn.disabled = true; btn.textContent = "Installé ✓";
   msg.textContent = "Ouvre-la depuis ton écran d'accueil.";
 }
-if (deja()) fini();
+// Déjà installée d'après la mémoire du navigateur, mais cette note survit à une désinstallation :
+// le bouton reste actif et donne les étapes à la main si Chrome ne propose rien.
+if (deja()) msg.textContent = "Déjà installée ? Ouvre-la depuis ton écran d'accueil. Sinon, touche Installer.";
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 // Chrome ne propose l'installation que si l'appli n'est pas déjà installée : on rouvre le bouton (cas d'une désinstallation).
-window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); invit = e; btn.disabled = false; btn.textContent = "Installer"; msg.textContent = ""; });
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); invit = e; try { localStorage.removeItem("carnet.installee"); } catch (err) {} btn.disabled = false; btn.textContent = "Installer"; msg.textContent = ""; });
 window.addEventListener("appinstalled", () => { try { localStorage.setItem("carnet.installee", "1"); } catch (e) {} fini(); });
 
 btn.onclick = async () => {
