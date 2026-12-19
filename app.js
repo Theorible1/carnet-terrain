@@ -185,7 +185,7 @@ function carnet(cid) {
   fond(cid);
   const base = especesDuCarnet(cid);
   const n = compteVus(base);
-  // 8 boutons (Tous + 7 groupes) sur 2 lignes de 4 ; un groupe vide reste affiché (grisé) pour garder la grille.
+  // 7 boutons (Tous + 6 groupes) sur 2 lignes de 4 ; un groupe vide reste affiché (grisé) pour garder la grille.
   const tuiles = [{ id: "tous", court: "Tous" }, ...GROUPES].map((g) => {
     const l = g.id === "tous" ? base : base.filter((e) => e.groupe === g.id);
     return `<button class="groupe ${etat.groupe === g.id ? "on" : ""}" data-g="${g.id}" ${l.length ? "" : "disabled"}><span class="emo">${ico(g.id)}</span><b>${esc(g.court)}</b>${compteVus(l)} / ${l.length}
@@ -362,14 +362,43 @@ function remplirThemes(sel) {
   sel.onchange = () => { try { localStorage.setItem("carnet.theme", sel.value); } catch (e) { /* tant pis : valable pour cette page */ } appliquerTheme(); };
 }
 
+/* Photos hors ligne : celles déjà en cache sont comptées tout de suite et pas redemandées ; seules les manquantes
+   sont téléchargées (4 à la fois) et rangées dans le cache de la version. Une coupure en route ne fait donc rien perdre :
+   le prochain appui reprend là où on en était. */
+let photosEnCours = false;
 async function telechargerPhotos() {
-  const urls = ESP.flatMap((e) => (e.photos || []).map((p) => p.f));
+  if (photosEnCours) return;
+  const urls = [...new Set(ESP.flatMap((e) => (e.photos || []).map((p) => p.f)))];
   const prog = document.getElementById("prog"), msg = document.getElementById("msg2");
   if (!urls.length) { msg.textContent = "Il n'y a pas encore de photos."; return; }
+  photosEnCours = true;
   prog.hidden = false; prog.max = urls.length; prog.value = 0;
-  let ok = 0;
-  for (const u of urls) { try { const r = await fetch(u); if (r.ok) ok++; } catch (e) { /* réseau coupé */ } prog.value++; }
-  msg.textContent = ok === urls.length ? "Toutes les photos sont sur le téléphone." : ok + " photos sur " + urls.length + " (réessaie avec du réseau).";
+  msg.textContent = "Vérification des photos déjà sur le téléphone…";
+  let cache = null;
+  try { if (self.caches) cache = await caches.open("carnet-" + (self.VERSION || "dev")); } catch (e) { /* pas de cache : on télécharge tout */ }
+  const manquantes = [];
+  for (const u of urls) {
+    let deja = null;
+    try { if (cache) deja = await caches.match(u, { ignoreSearch: true }); } catch (e) { /* considérée manquante */ }
+    if (deja) prog.value++; else manquantes.push(u);
+  }
+  const avant = prog.value;
+  let ok = avant;
+  msg.textContent = manquantes.length ? (avant ? avant + " déjà là, " : "") + "téléchargement de " + manquantes.length + " photos…" : "";
+  let i = 0;
+  const ouvrier = async () => {
+    while (i < manquantes.length) {
+      const u = manquantes[i++];
+      try {
+        const r = await fetch(u);
+        if (r.ok) { if (cache) await cache.put(u, r.clone()); ok++; }
+      } catch (e) { /* réseau coupé : elle sera reprise au prochain appui */ }
+      prog.value++;
+    }
+  };
+  await Promise.all([ouvrier(), ouvrier(), ouvrier(), ouvrier()]);
+  photosEnCours = false;
+  msg.textContent = ok === urls.length ? "Toutes les photos sont sur le téléphone." : ok + " photos sur " + urls.length + " (réessaie avec du réseau : on reprendra où on en était).";
 }
 
 /* ---------- navigation ---------- */
