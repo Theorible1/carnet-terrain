@@ -126,7 +126,7 @@ function vignette(e) {
 
 /* Photos de la fiche : défilement horizontal au doigt, points, auteur de la photo affichée. */
 function galerie(e) {
-  const ph = [...mesPhotos(e.id), ...(e.photos || [])];   /* photos rangées par « Identifier » en tête (identifier.js) */
+  const ph = [...mesPhotos(e.id), ...(e.photos || []).filter((p) => !dejaSurLeTelephone(p))];   /* photos rangées par « Identifier » en tête (identifier.js) */
   if (!ph.length) return { html: `<div class="photo"><span class="coin a"></span><span class="coin b"></span><img class="embleme" src="icones/${groupeInfo(e.groupe).id}.svg" alt=""></div><div class="credit"></div>` };
   const imgs = ph.map((p, i) => `<img${p.e ? ' class="entiere"' : ""} src="${esc(p.f)}" alt="${esc(e.nom_fr)}, photo ${i + 1}" ${i ? 'loading="lazy"' : ""}>`).join("");
   const points = ph.length > 1 ? `<div class="points">${ph.map((_, i) => `<i class="${i ? "" : "on"}"></i>`).join("")}</div>` : "";
@@ -363,8 +363,9 @@ function remplirThemes(sel) {
 }
 
 /* Photos hors ligne : celles déjà en cache sont comptées tout de suite et pas redemandées ; seules les manquantes
-   sont téléchargées (4 à la fois) et rangées dans le cache de la version. Une coupure en route ne fait donc rien perdre :
-   le prochain appui reprend là où on en était. */
+   sont téléchargées (4 à la fois) et rangées dans la réserve « photos-carnet », gardée d'une version à l'autre (sw.js).
+   Une coupure en route ne fait donc rien perdre : le prochain appui reprend là où on en était. L'adresse d'une photo
+   porte l'empreinte de son contenu (?v=...) : on cherche l'adresse exacte, une photo remplacée est donc redemandée. */
 let photosEnCours = false;
 async function telechargerPhotos() {
   if (photosEnCours) return;
@@ -375,11 +376,11 @@ async function telechargerPhotos() {
   prog.hidden = false; prog.max = urls.length; prog.value = 0;
   msg.textContent = "Vérification des photos déjà sur le téléphone…";
   let cache = null;
-  try { if (self.caches) cache = await caches.open("carnet-" + (self.VERSION || "dev")); } catch (e) { /* pas de cache : on télécharge tout */ }
+  try { if (self.caches) cache = await caches.open("photos-carnet"); } catch (e) { /* pas de cache : on télécharge tout */ }
   const manquantes = [];
   for (const u of urls) {
     let deja = null;
-    try { if (cache) deja = await caches.match(u, { ignoreSearch: true }); } catch (e) { /* considérée manquante */ }
+    try { if (cache) deja = await cache.match(u); } catch (e) { /* considérée manquante */ }
     if (deja) prog.value++; else manquantes.push(u);
   }
   const avant = prog.value;

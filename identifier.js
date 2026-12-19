@@ -65,6 +65,9 @@ async function identRecharger() {
 }
 /* Photos rangées par la fonction Identifier : en tête de la galerie de la fiche. */
 const mesPhotos = (id) => PHOTOS_PAR_ESP[id] || [];
+/* Photo de la base qui est une de ses photos Identifier (champ « i », ajouter_photos_identifiees.py) déjà sur ce
+   téléphone : pas montrée une deuxième fois. Après une réinstallation, c'est la copie de la base qui la lui rend. */
+const dejaSurLeTelephone = (p) => !!p.i && MES_PHOTOS.some((m) => m.id === p.i);
 
 /* ---------- photo : réduite et réencodée (le canvas ne garde ni EXIF ni position GPS) ---------- */
 async function preparerPhoto(fichier) {
