@@ -39,6 +39,22 @@ let mem = {};
 function ecrireVus(v) {
   mem = v;
   try { localStorage.setItem("carnet.vus", JSON.stringify(v)); } catch (e) { /* stockage indisponible : on garde en mémoire */ }
+  if (typeof sauvegardeAEnvoyer === "function") sauvegardeAEnvoyer();   // sauvegarde automatique dans la boîte (identifier.js)
+}
+/* Reprend les coches d'une sauvegarde (fichier ou boîte) sans rien effacer : une coche absente d'ici est ajoutée,
+   une note vide d'ici prend celle de la sauvegarde ; une coche déjà là garde sa date. */
+function reprendreObservations(sauvees) {
+  const m = { ...vus() };
+  let ajoutes = 0, notes = 0;
+  for (const [ancien, x] of Object.entries(sauvees || {})) {
+    const id = idActuel(ancien);
+    if (!PAR_ID[id] || !x || typeof x !== "object" || typeof x.date !== "string") continue;
+    const note = typeof x.note === "string" ? x.note : "";
+    if (!m[id]) { m[id] = { date: x.date, note }; ajoutes++; }
+    else if (!(m[id].note || "").trim() && note.trim()) { m[id] = { ...m[id], note }; notes++; }
+  }
+  if (ajoutes || notes) ecrireVus(m);
+  return { ajoutes, notes };
 }
 /* Fiches en double fusionnées (06/12/2026) : ancien id -> id gardé. Coches, photos rangées et sauvegardes
    de l'ancien id passent sur la fiche gardée ; rien n'est perdu. */
@@ -287,6 +303,7 @@ function reglages() {
   app.innerHTML = `<div class="barre"><a class="retour" href="#/" aria-label="Retour">${RETOUR}</a><div class="gros"><h1>Réglages</h1></div></div>
     <h2 class="grp">Mes coches</h2>
     <div class="liste">
+      ${ligneSauvegardeAuto()}
       <button class="lig" id="sauve" type="button"><span class="lig-ico">${ico("vu")}</span>
         <span class="lig-txt"><b>Sauvegarder mes coches</b><span class="lig-sous" id="msg1">${nb} anima${nb > 1 ? "ux" : "l"} · un fichier à garder, avant de changer de téléphone</span></span><span class="lig-fleche"></span></button>
       <button class="lig" id="restaure" type="button"><span class="lig-ico">${ico("retour")}</span>
@@ -331,16 +348,14 @@ function reglages() {
     try {
       const d = JSON.parse(await fic.files[0].text());
       if (!d || d.appli !== "carnet" || typeof d.vus !== "object") throw new Error("format");
-      const m = { ...vus() };
-      let ajoutes = 0;
-      for (const [ancien, x] of Object.entries(d.vus)) { const id = idActuel(ancien); if (PAR_ID[id] && !m[id]) { m[id] = x; ajoutes++; } }
-      ecrireVus(m);
+      const { ajoutes } = reprendreObservations(d.vus);
       if (d.encours && !enCours && CARNETS.some((c) => c.id === d.encours)) definirEnCours(d.encours);
       const nPhotos = await restaurerPhotos(d.photos);
       document.getElementById("msg1r").textContent = ajoutes + " observation" + (ajoutes > 1 ? "s" : "") + " récupérée" + (ajoutes > 1 ? "s" : "") + (nPhotos ? ", " + nPhotos + " photo" + (nPhotos > 1 ? "s" : "") : "") + ".";
     } catch (err) { document.getElementById("msg1r").textContent = "Ce fichier n'est pas une sauvegarde valide."; }
   };
   document.getElementById("photos").onclick = telechargerPhotos;
+  brancherSauvegardeAuto();
   brancherBlocIdentif();
   afficherInstall();
   const blocInst = document.querySelector("[data-inst-bloc]");

@@ -3,7 +3,8 @@
    la réponse revient ; « Ranger » met la photo dans la fiche et coche l'animal.
    Chargé AVANT app.js : ne fait rien tout seul, sauf lire le jeton de la boîte dans l'adresse (#boite=...).
    Contrat d'échange avec la boîte : boite/README.md (dépôt du projet). Décision : docs/DECISIONS.md, « Identification par photo ».
-   Stockage sur le téléphone : IndexedDB « carnet-identif » : demandes (photos en attente, réponses) et photos (rangées dans les fiches). */
+   Stockage sur le téléphone : IndexedDB « carnet-identif » : demandes (photos en attente, réponses) et photos (rangées dans les fiches).
+   Fait aussi la sauvegarde automatique des coches et des notes dans la même boîte (fin du fichier). */
 
 const BOITE_URL = "https://boite.theorible1.workers.dev";
 const ID_MAX_PHOTOS = 5;
@@ -14,7 +15,11 @@ let jetonToutJusteRecu = false;
 (function lireJetonAdresse() {
   const m = location.hash.match(/^#boite=([A-Za-z0-9_-]{20,})$/);
   if (!m) return;
-  try { localStorage.setItem("carnet.boite", m[1]); jetonToutJusteRecu = true; } catch (e) { /* stockage indisponible */ }
+  try {
+    localStorage.setItem("carnet.boite", m[1]); jetonToutJusteRecu = true;
+    // boîte (re)liée : sa sauvegarde sera relue et fusionnée avant tout envoi, puis tout est renvoyé
+    localStorage.removeItem("carnet.sauvegarde.lue"); localStorage.removeItem("carnet.sauvegarde.envoyee_le");
+  } catch (e) { /* stockage indisponible */ }
   // le jeton ne reste pas dans l'adresse ; on ouvre l'écran des identifications, qui dit « Boîte reliée »
   history.replaceState(null, "", location.pathname + location.search + "#/identifications");
 })();
@@ -293,9 +298,101 @@ async function restaurerPhotos(liste) {
   return n;
 }
 
+/* ---------- sauvegarde automatique des coches et des notes dans la boîte ----------
+   Envoi après un changement (au plus tôt 15 min après le précédent) ou dès qu'elle quitte l'appli, s'il y a du réseau.
+   Sur un téléphone neuf, ou après un nouveau QR, la sauvegarde de la boîte est d'abord relue et fusionnée sans rien
+   effacer (reprendreObservations, app.js) : un téléphone vide n'écrase jamais la bonne copie. La boîte garde aussi
+   la dernière sauvegarde de chaque jour pendant 90 jours. Contrat : boite/README.md, « Sauvegarde des coches ». */
+const SV_A_ENVOYER = "carnet.sauvegarde.a_envoyer", SV_LUE = "carnet.sauvegarde.lue", SV_ENVOYEE = "carnet.sauvegarde.envoyee_le", SV_INFO = "carnet.sauvegarde.info";
+const SV_ECART = 15 * 60 * 1000;
+const svLire = (k) => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
+const svEcrire = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) { /* stockage indisponible */ } };
+const svDepuis = () => Date.now() - (Date.parse(svLire(SV_ENVOYEE)) || 0);
+let svMinuteur = null, svEnCours = false;
+function sauvegardeAEnvoyer() { svEcrire(SV_A_ENVOYER, "1"); sauvegardePrevoir(); }
+function sauvegardePrevoir() {
+  if (svMinuteur || !jetonBoite()) return;
+  svMinuteur = setTimeout(() => { svMinuteur = null; sauvegarderDansBoite(); }, Math.max(30000, SV_ECART - svDepuis()));
+}
+const pluriel = (n, mot) => n + " " + mot + (n > 1 ? "s" : "");
+/* Relit la sauvegarde de la boîte et la fusionne. Vrai si la lecture a abouti (y compris : pas encore de sauvegarde). */
+async function sauvegardeReprendre() {
+  let d;
+  try { d = await appelBoite("GET", "/sauvegarde"); }
+  catch (e) {
+    // boîte vide : on y met tout (une ancienne boîte sans sauvegarde répond « route inconnue » : on attend)
+    if (e.statut === 404 && e.message === "pas de sauvegarde") { svEcrire(SV_LUE, "1"); svEcrire(SV_A_ENVOYER, "1"); return true; }
+    if (e.statut === 401) svEcrire(SV_INFO, "La boîte ne reconnaît pas ce téléphone : rescanne le QR.");
+    return false;
+  }
+  const { ajoutes, notes } = reprendreObservations(d && d.vus);
+  if (d && d.encours && !enCours && CARNETS.some((c) => c.id === d.encours)) definirEnCours(d.encours);
+  svEcrire(SV_LUE, "1");
+  svEcrire(SV_A_ENVOYER, "1");   // la boîte reçoit l'état fusionné
+  if (ajoutes || notes) {
+    const msg = "Sauvegarde reprise : " + [ajoutes ? pluriel(ajoutes, "observation") : "", notes ? pluriel(notes, "note") : ""].filter(Boolean).join(" et ") + ".";
+    svEcrire(SV_INFO, msg);
+    rafraichirSiVisible();
+    const m = document.getElementById("id-msg");
+    if (m) m.textContent = (m.textContent ? m.textContent + " " : "") + msg;
+  }
+  return true;
+}
+/* force : envoie tout de suite (bouton des Réglages) ; enPartant : elle quitte l'appli. Rend vrai si la boîte a reçu. */
+async function sauvegarderDansBoite(force, enPartant) {
+  if (svEnCours || !jetonBoite() || navigator.onLine === false || !Object.keys(PAR_ID).length) return false;
+  svEnCours = true;
+  try {
+    if (!svLire(SV_LUE) && !(await sauvegardeReprendre())) return false;
+    if (!force && !svLire(SV_A_ENVOYER) && svLire(SV_ENVOYEE)) return true;   // rien de neuf depuis le dernier envoi
+    if (!force && !enPartant && svDepuis() < SV_ECART) { sauvegardePrevoir(); return false; }
+    const corps = JSON.stringify({ appli: "carnet", date: aujourdhui(), version: self.VERSION || "", vus: vus(), encours: enCours });
+    svEcrire(SV_A_ENVOYER, "");   // effacé avant l'envoi : une coche mise pendant l'envoi le remet
+    try {
+      await appelBoite("PUT", "/sauvegarde", corps, "application/json");   // en arrière-plan, la page vit encore le temps de l'envoi
+      svEcrire(SV_ENVOYEE, new Date().toISOString());
+      if (svLire(SV_INFO).startsWith("La boîte ne reconnaît")) svEcrire(SV_INFO, "");
+      return true;
+    } catch (e) {
+      svEcrire(SV_A_ENVOYER, "1");
+      if (e.statut === 401) svEcrire(SV_INFO, "La boîte ne reconnaît pas ce téléphone : rescanne le QR.");
+      return false;
+    }
+  } finally { svEnCours = false; }
+}
+/* Réglages : ligne « Sauvegarde automatique » (état dans la ligne, un toucher envoie tout de suite). */
+const momentFr = (iso) => { const t = new Date(iso); return isNaN(t) ? "" : t.toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); };
+function etatSauvegardeAuto() {
+  if (!jetonBoite()) return "Se fera toute seule dès que la boîte sera reliée (QR à scanner)";
+  const info = svLire(SV_INFO), quand = svLire(SV_ENVOYEE);
+  return (info ? info + " · " : "") + (quand ? "Dernière : " + momentFr(quand) + " · toucher pour envoyer" : "Pas encore envoyée · toucher pour envoyer");
+}
+function ligneSauvegardeAuto() {
+  return `<button class="lig" id="sv-auto" type="button"><span class="lig-ico">${ico("quand")}</span>
+    <span class="lig-txt"><b>Sauvegarde automatique</b><span class="lig-sous" id="sv-msg">${esc(etatSauvegardeAuto())}</span></span><span class="lig-fleche"></span></button>`;
+}
+function brancherSauvegardeAuto() {
+  const b = document.getElementById("sv-auto");
+  if (!b) return;
+  b.onclick = async () => {
+    const m = document.getElementById("sv-msg");
+    if (!jetonBoite()) { m.textContent = "Ouvre l'appareil photo du téléphone et scanne le QR de la boîte."; return; }
+    if (navigator.onLine === false) { m.textContent = "Pas de réseau : elle partira toute seule plus tard."; return; }
+    m.textContent = "Envoi…";
+    svEcrire(SV_INFO, "");
+    const ok = await sauvegarderDansBoite(true);
+    const n = Object.keys(vus()).length;
+    m.textContent = ok ? "Envoyée à l'instant : " + n + " anima" + (n > 1 ? "ux" : "l") + " et leurs notes." : (svLire(SV_INFO) || "Pas envoyée : réessaie avec du réseau.");
+  };
+}
+
 /* ---------- au démarrage et au retour dans l'appli ---------- */
 function identDemarrer() {
   identSynchroniser();
-  window.addEventListener("online", identSynchroniser);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) identSynchroniser(); });
+  sauvegarderDansBoite();
+  window.addEventListener("online", () => { identSynchroniser(); sauvegarderDansBoite(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { identSynchroniser(); sauvegarderDansBoite(); }
+    else sauvegarderDansBoite(false, true);   // elle quitte l'appli : la dernière coche part tout de suite
+  });
 }
