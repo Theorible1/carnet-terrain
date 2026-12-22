@@ -36,25 +36,45 @@ function lireVus() {
   try { return JSON.parse(localStorage.getItem("carnet.vus") || "{}") || {}; } catch (e) { return mem; }
 }
 let mem = {};
+let memSeule = false;   // dernière écriture refusée (stockage plein) : la mémoire est plus à jour que le téléphone
 function ecrireVus(v) {
   mem = v;
-  try { localStorage.setItem("carnet.vus", JSON.stringify(v)); } catch (e) { /* stockage indisponible : on garde en mémoire */ }
-  if (typeof sauvegardeAEnvoyer === "function") sauvegardeAEnvoyer();   // sauvegarde automatique dans la boîte (identifier.js)
+  try { localStorage.setItem("carnet.vus", JSON.stringify(v)); memSeule = false; } catch (e) { memSeule = true; }
+  sauvegardeAEnvoyer();   // sauvegarde automatique dans la boîte (identifier.js)
 }
+/* L'appli peut être ouverte deux fois sur le même téléphone (l'appli installée et un onglet de Chrome) ; chaque fenêtre garde
+   la liste en mémoire. Ce que l'une écrit, l'autre le relit : sans ça, sa vieille liste effacerait la coche de la première. */
+let aRedessiner = false;
+function relireStockage() {
+  let brut = null, voyage = "";
+  try { brut = localStorage.getItem("carnet.vus"); voyage = localStorage.getItem("carnet.encours") || ""; } catch (e) { /* stockage indisponible */ }
+  if (!memSeule && brut !== null && (brut !== JSON.stringify(mem) || voyage !== enCours)) { mem = lireVus(); enCours = voyage; aRedessiner = true; }
+  if (!aRedessiner || document.hidden) return;   // cachée : l'écran se refait au retour, pas à chaque lettre tapée dans l'autre fenêtre
+  aRedessiner = false;
+  if (!ESP.length || location.hash.startsWith("#/identifications")) return;   // pas encore démarrée, ou écran sans coches
+  const y = window.scrollY;
+  route(); window.scrollTo(0, y);
+}
+window.addEventListener("storage", (e) => { if (e.key === "carnet.vus" || e.key === "carnet.encours") relireStockage(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) relireStockage(); });
 /* Reprend les coches d'une sauvegarde (fichier ou boîte) sans rien effacer : une coche absente d'ici est ajoutée,
-   une note vide d'ici prend celle de la sauvegarde ; une coche déjà là garde sa date. */
+   une note vide d'ici prend celle de la sauvegarde ; une coche déjà là garde sa date et sa note. Compte aussi ce qui
+   n'est pas repris : note différente des deux côtés, animal inconnu de cette version. */
 function reprendreObservations(sauvees) {
   const m = { ...vus() };
-  let ajoutes = 0, notes = 0;
+  let ajoutes = 0, notes = 0, autresNotes = 0, inconnus = 0;
   for (const [ancien, x] of Object.entries(sauvees || {})) {
     const id = idActuel(ancien);
-    if (!PAR_ID[id] || !x || typeof x !== "object" || typeof x.date !== "string") continue;
-    const note = typeof x.note === "string" ? x.note : "";
+    if (!x || typeof x !== "object" || typeof x.date !== "string") continue;
+    if (!PAR_ID[id]) { inconnus++; continue; }
+    const note = typeof x.note === "string" ? x.note.trim() : "";
+    const ici = m[id] ? (m[id].note || "").trim() : "";
     if (!m[id]) { m[id] = { date: x.date, note }; ajoutes++; }
-    else if (!(m[id].note || "").trim() && note.trim()) { m[id] = { ...m[id], note }; notes++; }
+    else if (!ici && note) { m[id] = { ...m[id], note }; notes++; }
+    else if (!ici.includes(note)) autresNotes++;
   }
   if (ajoutes || notes) ecrireVus(m);
-  return { ajoutes, notes };
+  return { ajoutes, notes, autresNotes, inconnus };
 }
 /* Fiches en double fusionnées (06/12/2026) : ancien id -> id gardé. Coches, photos rangées et sauvegardes
    de l'ancien id passent sur la fiche gardée ; rien n'est perdu. */
@@ -85,6 +105,7 @@ try { enCours = localStorage.getItem("carnet.encours") || ""; } catch (e) { /* s
 function definirEnCours(id) {
   enCours = enCours === id ? "" : id;
   try { localStorage.setItem("carnet.encours", enCours); } catch (e) { /* pas grave : gardé en mémoire */ }
+  sauvegardeAEnvoyer();   // le voyage en cours fait partie de la sauvegarde (identifier.js)
 }
 
 /* ---------- thème ---------- */
@@ -306,9 +327,7 @@ function reglages() {
       ${ligneSauvegardeAuto()}
       <button class="lig" id="sauve" type="button"><span class="lig-ico">${ico("vu")}</span>
         <span class="lig-txt"><b>Sauvegarder mes coches</b><span class="lig-sous" id="msg1">${nb} anima${nb > 1 ? "ux" : "l"} · un fichier à garder, avant de changer de téléphone</span></span><span class="lig-fleche"></span></button>
-      <button class="lig" id="restaure" type="button"><span class="lig-ico">${ico("retour")}</span>
-        <span class="lig-txt"><b>Restaurer une sauvegarde</b><span class="lig-sous" id="msg1r">Reprendre les coches d'un fichier</span></span><span class="lig-fleche"></span></button>
-      <input type="file" id="fichier" accept="application/json,.json" hidden>
+      ${ligneRestaurer()}
     </div>
     <h2 class="grp">Pour le voyage</h2>
     <div class="liste">
@@ -342,20 +361,9 @@ function reglages() {
     document.body.appendChild(a); a.click(); a.remove();
     document.getElementById("msg1").textContent = "Sauvegarde téléchargée.";
   };
-  const fic = document.getElementById("fichier");
-  document.getElementById("restaure").onclick = () => fic.click();
-  fic.onchange = async () => {
-    try {
-      const d = JSON.parse(await fic.files[0].text());
-      if (!d || d.appli !== "carnet" || typeof d.vus !== "object") throw new Error("format");
-      const { ajoutes } = reprendreObservations(d.vus);
-      if (d.encours && !enCours && CARNETS.some((c) => c.id === d.encours)) definirEnCours(d.encours);
-      const nPhotos = await restaurerPhotos(d.photos);
-      document.getElementById("msg1r").textContent = ajoutes + " observation" + (ajoutes > 1 ? "s" : "") + " récupérée" + (ajoutes > 1 ? "s" : "") + (nPhotos ? ", " + nPhotos + " photo" + (nPhotos > 1 ? "s" : "") : "") + ".";
-    } catch (err) { document.getElementById("msg1r").textContent = "Ce fichier n'est pas une sauvegarde valide."; }
-  };
   document.getElementById("photos").onclick = telechargerPhotos;
   brancherSauvegardeAuto();
+  brancherRestaurer();
   brancherBlocIdentif();
   afficherInstall();
   const blocInst = document.querySelector("[data-inst-bloc]");
@@ -419,6 +427,7 @@ async function telechargerPhotos() {
 
 /* ---------- navigation ---------- */
 function route() {
+  if (lireJetonAdresse()) sauvegarderDansBoite();   // QR de la boîte scanné pendant que l'appli est ouverte (identifier.js)
   const p = location.hash.replace(/^#\/?/, "").split("/");
   document.querySelectorAll(".plein").forEach((v) => v.remove()); /* photo en plein écran : fermée en changeant d'écran */
   window.scrollTo(0, 0);

@@ -363,6 +363,10 @@ body::before { content: ""; position: fixed; inset: 0; z-index: 0; pointer-event
 .lig select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
 .lig-detail { padding: 4px 14px 10px 64px; border-top: 1px solid color-mix(in srgb, var(--trait) 60%, transparent); }
 .lig-detail p { margin: 6px 0; font-size: 14px; line-height: 1.4; }
+/* « Restaurer une sauvegarde » : une ligne par sauvegarde gardée dans la boîte */
+.reprise { display: block; width: 100%; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--trait); border-radius: 10px; background: var(--carte-champ); text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.reprise b { display: block; font-family: var(--titre); font-size: 16px; font-weight: 600; }
+.reprise span { display: block; font-size: 14px; line-height: 1.3; color: var(--encre-douce); }
 .liste progress { display: block; width: calc(100% - 24px); margin: 0 12px 8px; }
 .liste progress[hidden] { display: none; }
 

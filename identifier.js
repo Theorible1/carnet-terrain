@@ -12,17 +12,21 @@ const ID_MAX_PHOTOS = 5;
 /* ---------- jeton de la boîte : le QR ouvre l'appli avec #boite=<jeton> ---------- */
 const jetonBoite = () => { try { return localStorage.getItem("carnet.boite") || ""; } catch (e) { return ""; } };
 let jetonToutJusteRecu = false;
-(function lireJetonAdresse() {
+/* Au chargement, puis à chaque changement d'écran (route, app.js) : un QR scanné alors que l'appli est déjà ouverte
+   change l'adresse sans recharger la page. Rend vrai si un jeton vient d'arriver. */
+function lireJetonAdresse() {
   const m = location.hash.match(/^#boite=([A-Za-z0-9_-]{20,})$/);
-  if (!m) return;
+  if (!m) return false;
   try {
     localStorage.setItem("carnet.boite", m[1]); jetonToutJusteRecu = true;
-    // boîte (re)liée : sa sauvegarde sera relue et fusionnée avant tout envoi, puis tout est renvoyé
-    localStorage.removeItem("carnet.sauvegarde.lue"); localStorage.removeItem("carnet.sauvegarde.envoyee_le");
+    // boîte (re)liée : ce téléphone lui envoie tout de suite sa sauvegarde (fin du fichier)
+    localStorage.removeItem("carnet.sauvegarde.envoyee_le"); localStorage.removeItem("carnet.sauvegarde.refus");
   } catch (e) { /* stockage indisponible */ }
   // le jeton ne reste pas dans l'adresse ; on ouvre l'écran des identifications, qui dit « Boîte reliée »
   history.replaceState(null, "", location.pathname + location.search + "#/identifications");
-})();
+  return true;
+}
+lireJetonAdresse();
 
 /* ---------- IndexedDB ---------- */
 let idbBase = null;
@@ -94,14 +98,21 @@ async function preparerPhoto(fichier) {
 }
 
 /* ---------- échanges avec la boîte ---------- */
+const DELAI_SAUVEGARDE = 30 * 1000;
 async function appelBoite(methode, chemin, corps, type) {
   const entetes = { Authorization: "Bearer " + jetonBoite() };
   if (type) entetes["Content-Type"] = type;
-  const r = await fetch(BOITE_URL + chemin, { method: methode, headers: entetes, body: corps, cache: "no-store" });
-  let d = null;
-  try { d = await r.json(); } catch (e) { /* pas de JSON */ }
-  if (!r.ok) { const err = new Error((d && d.erreur) || "erreur " + r.status); err.statut = r.status; throw err; }
-  return d;
+  // Sauvegardes : sur un réseau capté mais mort (Wi-Fi d'hôtel), on abandonne au bout de 30 s, sinon les envois suivants
+  // attendraient derrière. Pas de limite pour les photos, bien plus lentes à partir.
+  const arret = chemin.startsWith("/sauvegardes") ? new AbortController() : null;
+  const minuteur = arret && setTimeout(() => arret.abort(), DELAI_SAUVEGARDE);
+  try {
+    const r = await fetch(BOITE_URL + chemin, { method: methode, headers: entetes, body: corps, cache: "no-store", signal: arret ? arret.signal : undefined });
+    let d = null;
+    try { d = await r.json(); } catch (e) { /* pas de JSON */ }
+    if (!r.ok) { const err = new Error((d && d.erreur) || "erreur " + r.status); err.statut = r.status; throw err; }
+    return d;
+  } finally { clearTimeout(minuteur); }
 }
 
 let synchroEnCours = false;
@@ -145,14 +156,15 @@ function rafraichirSiVisible() {
   else if (h === "" && typeof accueil === "function") accueil();
 }
 
+const idAleatoire = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12)).toLowerCase();
+
 /* ---------- nouvelle demande ---------- */
 async function nouvelleDemande(fichiers, carnet) {
   const liste = Array.from(fichiers).slice(0, ID_MAX_PHOTOS);
   const photos = [];
   for (const f of liste) photos.push(await preparerPhoto(f));
   const prise = liste.reduce((m, f) => Math.min(m, f.lastModified || Date.now()), Date.now());
-  const id = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12)).toLowerCase();
-  const d = { id, cree_le: new Date().toISOString(), prise_le: new Date(prise).toISOString(), carnet, photos, etat: "a_envoyer", reponse: null, erreur: "" };
+  const d = { id: idAleatoire(), cree_le: new Date().toISOString(), prise_le: new Date(prise).toISOString(), carnet, photos, etat: "a_envoyer", reponse: null, erreur: "" };
   await idbMettre("demandes", d);
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* tant pis */ }
   await identRecharger();
@@ -284,90 +296,100 @@ async function photosPourSauvegarde() {
   for (const p of MES_PHOTOS) out.push({ id: p.id, especes: p.especes, date: p.date, data: await blobEnTexte(p.blob) });
   return out;
 }
+/* Une photo abîmée, ou qui ne tient plus sur le téléphone, n'empêche pas de reprendre les suivantes : elle est comptée. */
 async function restaurerPhotos(liste) {
-  if (!Array.isArray(liste)) return 0;
   const deja = new Set(MES_PHOTOS.map((p) => p.id));
-  let n = 0;
-  for (const p of liste) {
+  let reprises = 0, ratees = 0;
+  for (const p of Array.isArray(liste) ? liste : []) {
     if (!p || !p.id || deja.has(p.id) || typeof p.data !== "string" || !p.data.startsWith("data:image/")) continue;
-    const blob = await (await fetch(p.data)).blob();
-    await idbMettre("photos", { id: p.id, blob, especes: [...new Set((p.especes || []).map(idActuel))].filter((id) => PAR_ID[id]), date: p.date || aujourdhui() });
-    n++;
+    try {
+      const blob = await (await fetch(p.data)).blob();
+      await idbMettre("photos", { id: p.id, blob, especes: [...new Set((p.especes || []).map(idActuel))].filter((id) => PAR_ID[id]), date: p.date || aujourdhui() });
+      reprises++;
+    } catch (e) { ratees++; }
   }
-  if (n) await identRecharger();
-  return n;
+  if (reprises) await identRecharger();
+  return { reprises, ratees };
 }
 
 /* ---------- sauvegarde automatique des coches et des notes dans la boîte ----------
-   Envoi après un changement (au plus tôt 15 min après le précédent) ou dès qu'elle quitte l'appli, s'il y a du réseau.
-   Sur un téléphone neuf, ou après un nouveau QR, la sauvegarde de la boîte est d'abord relue et fusionnée sans rien
-   effacer (reprendreObservations, app.js) : un téléphone vide n'écrase jamais la bonne copie. La boîte garde aussi
-   la dernière sauvegarde de chaque jour pendant 90 jours. Contrat : boite/README.md, « Sauvegarde des coches ». */
-const SV_A_ENVOYER = "carnet.sauvegarde.a_envoyer", SV_LUE = "carnet.sauvegarde.lue", SV_ENVOYEE = "carnet.sauvegarde.envoyee_le", SV_INFO = "carnet.sauvegarde.info";
+   UNE PAR TÉLÉPHONE : plusieurs téléphones ont le même QR, leurs coches ne doivent jamais se mélanger. Chacun a un
+   identifiant tiré au hasard, gardé ici ; il n'écrit que la sienne et ne lit rien de lui-même. Reprendre celle d'un
+   autre téléphone (perdu, changé) se fait à la demande : Réglages > « Restaurer une sauvegarde ».
+   Envoi dès que la boîte est reliée, après un changement (au plus tôt 15 min après le précédent) ou dès qu'elle quitte
+   l'appli, s'il y a du réseau. La boîte garde aussi la dernière sauvegarde de chaque jour pendant 90 jours.
+   Contrat : boite/README.md, « Sauvegarde des coches ». */
+const SV_TEL = "carnet.sauvegarde.tel", SV_A_ENVOYER = "carnet.sauvegarde.a_envoyer", SV_ENVOYEE = "carnet.sauvegarde.envoyee_le", SV_REFUS = "carnet.sauvegarde.refus";
 const SV_ECART = 15 * 60 * 1000;
 const svLire = (k) => { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } };
 const svEcrire = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) { /* stockage indisponible */ } };
 const svDepuis = () => Date.now() - (Date.parse(svLire(SV_ENVOYEE)) || 0);
-let svMinuteur = null, svEnCours = false;
-function sauvegardeAEnvoyer() { svEcrire(SV_A_ENVOYER, "1"); sauvegardePrevoir(); }
+const pluriel = (n, mot) => n + " " + mot + (n > 1 ? "s" : "");
+const animaux = (n) => n + " anima" + (n > 1 ? "ux" : "l");
+/* Identifiant de ce téléphone. Vide si le stockage refuse de le garder : on n'envoie rien, plutôt qu'une sauvegarde de plus à chaque ouverture. */
+function svTelephone() { if (!svLire(SV_TEL)) svEcrire(SV_TEL, idAleatoire()); return svLire(SV_TEL); }
+
+/* La boîte a répondu non : la raison en clair, jamais « réessaie avec du réseau » (le réseau, lui, marche). */
+const BOITE_SANS_COCHES = "La boîte ne garde pas encore les coches : elles restent sur ce téléphone.";
+function raisonRefus(e, suite) {
+  if (e.statut === 401) return "La boîte ne reconnaît pas ce téléphone : rescanne le QR.";
+  if (e.statut === 404 && e.message === "route inconnue") return BOITE_SANS_COCHES;   // boîte pas encore à jour
+  return "La boîte a répondu « " + e.message + " » : " + suite;
+}
+
+let svMinuteur = null, svEnvoi = null, svChangements = 0, svFin = -Infinity;
+function sauvegardeAEnvoyer() { svEcrire(SV_A_ENVOYER, Date.now() + "-" + ++svChangements); sauvegardePrevoir(); }
 function sauvegardePrevoir() {
   if (svMinuteur || !jetonBoite()) return;
   svMinuteur = setTimeout(() => { svMinuteur = null; sauvegarderDansBoite(); }, Math.max(30000, SV_ECART - svDepuis()));
 }
-const pluriel = (n, mot) => n + " " + mot + (n > 1 ? "s" : "");
-/* Relit la sauvegarde de la boîte et la fusionne. Vrai si la lecture a abouti (y compris : pas encore de sauvegarde). */
-async function sauvegardeReprendre() {
-  let d;
-  try { d = await appelBoite("GET", "/sauvegarde"); }
-  catch (e) {
-    // boîte vide : on y met tout (une ancienne boîte sans sauvegarde répond « route inconnue » : on attend)
-    if (e.statut === 404 && e.message === "pas de sauvegarde") { svEcrire(SV_LUE, "1"); svEcrire(SV_A_ENVOYER, "1"); return true; }
-    if (e.statut === 401) svEcrire(SV_INFO, "La boîte ne reconnaît pas ce téléphone : rescanne le QR.");
-    return false;
-  }
-  const { ajoutes, notes } = reprendreObservations(d && d.vus);
-  if (d && d.encours && !enCours && CARNETS.some((c) => c.id === d.encours)) definirEnCours(d.encours);
-  svEcrire(SV_LUE, "1");
-  svEcrire(SV_A_ENVOYER, "1");   // la boîte reçoit l'état fusionné
-  if (ajoutes || notes) {
-    const msg = "Sauvegarde reprise : " + [ajoutes ? pluriel(ajoutes, "observation") : "", notes ? pluriel(notes, "note") : ""].filter(Boolean).join(" et ") + ".";
-    svEcrire(SV_INFO, msg);
-    rafraichirSiVisible();
-    const m = document.getElementById("id-msg");
-    if (m) m.textContent = (m.textContent ? m.textContent + " " : "") + msg;
-  }
-  return true;
-}
-/* force : envoie tout de suite (bouton des Réglages) ; enPartant : elle quitte l'appli. Rend vrai si la boîte a reçu. */
+/* force : envoie tout de suite (ligne des Réglages) ; enPartant : elle quitte l'appli. Rend vrai si la boîte est à jour. */
 async function sauvegarderDansBoite(force, enPartant) {
-  if (svEnCours || !jetonBoite() || navigator.onLine === false || !Object.keys(PAR_ID).length) return false;
-  svEnCours = true;
-  try {
-    if (!svLire(SV_LUE) && !(await sauvegardeReprendre())) return false;
-    if (!force && !svLire(SV_A_ENVOYER) && svLire(SV_ENVOYEE)) return true;   // rien de neuf depuis le dernier envoi
-    if (!force && !enPartant && svDepuis() < SV_ECART) { sauvegardePrevoir(); return false; }
-    const corps = JSON.stringify({ appli: "carnet", date: aujourdhui(), version: self.VERSION || "", vus: vus(), encours: enCours });
-    svEcrire(SV_A_ENVOYER, "");   // effacé avant l'envoi : une coche mise pendant l'envoi le remet
-    try {
-      await appelBoite("PUT", "/sauvegarde", corps, "application/json");   // en arrière-plan, la page vit encore le temps de l'envoi
-      svEcrire(SV_ENVOYEE, new Date().toISOString());
-      if (svLire(SV_INFO).startsWith("La boîte ne reconnaît")) svEcrire(SV_INFO, "");
-      return true;
-    } catch (e) {
-      svEcrire(SV_A_ENVOYER, "1");
-      if (e.statut === 401) svEcrire(SV_INFO, "La boîte ne reconnaît pas ce téléphone : rescanne le QR.");
-      return false;
-    }
-  } finally { svEnCours = false; }
+  while (svEnvoi) await svEnvoi;   // un envoi à la fois ; une coche mise pendant celui-là part avec le suivant
+  if (!jetonBoite() || navigator.onLine === false || !Object.keys(PAR_ID).length) return false;
+  // rien de neuf ; un appui juste après un envoi ne renvoie rien non plus (la boîte refuse deux écritures en une seconde)
+  if (!svLire(SV_A_ENVOYER) && svLire(SV_ENVOYEE) && (!force || svDepuis() < 5000)) return true;
+  if (!force && !enPartant && svDepuis() < SV_ECART) { sauvegardePrevoir(); return false; }
+  const tel = svTelephone();
+  if (!tel) return false;
+  svEnvoi = svEnvoyer(tel).finally(() => { svEnvoi = null; });
+  return svEnvoi;
 }
+async function svEnvoyer(tel) {
+  const attente = 1100 - (performance.now() - svFin);   // la boîte refuse deux écritures en une seconde
+  if (attente > 0) await new Promise((suite) => setTimeout(suite, attente));
+  const marque = svLire(SV_A_ENVOYER);
+  const corps = JSON.stringify({ appli: "carnet", date: aujourdhui(), version: self.VERSION || "", vus: vus(), encours: enCours });
+  let ok = false;
+  try {
+    await appelBoite("PUT", "/sauvegardes/" + tel, corps, "application/json");
+    // la marque ne s'efface qu'une fois la sauvegarde reçue, et si rien n'a changé entre-temps : un envoi coupé (appli fermée) repart à la prochaine ouverture
+    if (svLire(SV_A_ENVOYER) === marque) svEcrire(SV_A_ENVOYER, "");
+    svEcrire(SV_ENVOYEE, new Date().toISOString());
+    svEcrire(SV_REFUS, "");
+    ok = true;
+  } catch (e) {
+    if (!marque) svEcrire(SV_A_ENVOYER, String(Date.now()));
+    if (e.statut) svEcrire(SV_REFUS, raisonRefus(e, "l'appli réessaiera toute seule."));
+  }
+  svFin = performance.now();
+  direSauvegardeAuto(etatSauvegardeAuto());   // Réglages ouverts pendant l'envoi : la ligne suit
+  return ok;
+}
+
 /* Réglages : ligne « Sauvegarde automatique » (état dans la ligne, un toucher envoie tout de suite). */
-const momentFr = (iso) => { const t = new Date(iso); return isNaN(t) ? "" : t.toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }); };
+const momentFr = (iso) => {
+  const t = new Date(iso);
+  return isNaN(t) ? "" : t.toLocaleString("fr-FR", { day: "numeric", month: "long", ...(t.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }), hour: "2-digit", minute: "2-digit" });
+};
+const direSauvegardeAuto = (texte) => { const m = document.getElementById("sv-msg"); if (m) m.textContent = texte; };
 function etatSauvegardeAuto() {
   if (!jetonBoite()) return "Se fera toute seule dès que la boîte sera reliée (QR à scanner)";
-  const info = svLire(SV_INFO), quand = svLire(SV_ENVOYEE);
-  return (info ? info + " · " : "") + (quand ? "Dernière : " + momentFr(quand) + " · toucher pour envoyer" : "Pas encore envoyée · toucher pour envoyer");
+  const refus = svLire(SV_REFUS), quand = svLire(SV_ENVOYEE);
+  return (refus ? refus + " · " : "") + (quand ? "Dernière : " + momentFr(quand) : "Pas encore envoyée") + " · toucher pour envoyer";
 }
 function ligneSauvegardeAuto() {
+  if (svLire(SV_REFUS) === BOITE_SANS_COCHES) return "";   // boîte pas encore à jour : pas de ligne qui aurait l'air en panne
   return `<button class="lig" id="sv-auto" type="button"><span class="lig-ico">${ico("quand")}</span>
     <span class="lig-txt"><b>Sauvegarde automatique</b><span class="lig-sous" id="sv-msg">${esc(etatSauvegardeAuto())}</span></span><span class="lig-fleche"></span></button>`;
 }
@@ -375,15 +397,78 @@ function brancherSauvegardeAuto() {
   const b = document.getElementById("sv-auto");
   if (!b) return;
   b.onclick = async () => {
-    const m = document.getElementById("sv-msg");
-    if (!jetonBoite()) { m.textContent = "Ouvre l'appareil photo du téléphone et scanne le QR de la boîte."; return; }
-    if (navigator.onLine === false) { m.textContent = "Pas de réseau : elle partira toute seule plus tard."; return; }
-    m.textContent = "Envoi…";
-    svEcrire(SV_INFO, "");
+    if (!jetonBoite()) return direSauvegardeAuto("Ouvre l'appareil photo du téléphone et scanne le QR de la boîte.");
+    if (navigator.onLine === false) return direSauvegardeAuto("Pas de réseau : elle partira toute seule plus tard.");
+    direSauvegardeAuto("Envoi…");
+    svEcrire(SV_REFUS, "");
     const ok = await sauvegarderDansBoite(true);
-    const n = Object.keys(vus()).length;
-    m.textContent = ok ? "Envoyée à l'instant : " + n + " anima" + (n > 1 ? "ux" : "l") + " et leurs notes." : (svLire(SV_INFO) || "Pas envoyée : réessaie avec du réseau.");
+    direSauvegardeAuto(ok ? "Envoyée à l'instant : " + animaux(Object.keys(vus()).length) + ", avec les notes."
+      : svLire(SV_REFUS) || "Boîte injoignable pour l'instant : elle partira toute seule plus tard.");
   };
+}
+
+/* ---------- Réglages : « Restaurer une sauvegarde » ----------
+   Un volet : les sauvegardes des autres téléphones gardées dans la boîte (date, nombre d'animaux), ou un fichier.
+   Toujours choisi et confirmé : une reprise ajoute des coches et ne s'annule pas. */
+function ligneRestaurer() {
+  return `<button class="lig" id="restaure" type="button" aria-expanded="false"><span class="lig-ico">${ico("retour")}</span>
+      <span class="lig-txt"><b>Restaurer une sauvegarde</b><span class="lig-sous" id="msg1r">Nouveau téléphone, ou coches perdues</span></span><span class="lig-fleche"></span></button>
+    <div class="lig-detail" id="reprises" hidden><p>Les coches reprises s'ajoutent à celles de ce téléphone, sans rien effacer.</p>
+      <div id="rep-boite"></div><button class="btn petit" id="rep-fichier" type="button">Choisir un fichier</button></div>
+    <input type="file" id="fichier" accept="application/json,.json" hidden>`;
+}
+const direReprise = (texte) => { const m = document.getElementById("msg1r"); if (m) m.textContent = texte; };
+function brancherRestaurer() {
+  const ligne = document.getElementById("restaure"), volet = document.getElementById("reprises"), fic = document.getElementById("fichier");
+  ligne.onclick = () => {
+    volet.hidden = !volet.hidden; ligne.setAttribute("aria-expanded", String(!volet.hidden));
+    if (!volet.hidden) listerReprises(document.getElementById("rep-boite"));
+  };
+  document.getElementById("rep-fichier").onclick = () => fic.click();
+  fic.onchange = async () => {
+    const f = fic.files[0];
+    if (!f) return;
+    let d = null;
+    try { d = JSON.parse(await f.text()); } catch (e) { /* pas une sauvegarde : dit plus bas */ }
+    fic.value = "";   // le même fichier peut être rechoisi
+    await reprendre(d, d && d.date ? "du " + dateFr(d.date) : "");
+  };
+}
+async function listerReprises(zone) {
+  if (!jetonBoite()) { zone.innerHTML = `<p>Pour voir celles de la boîte, scanne d'abord son QR avec ce téléphone.</p>`; return; }
+  zone.innerHTML = `<p>Recherche dans la boîte…</p>`;
+  let liste;
+  try { liste = (await appelBoite("GET", "/sauvegardes")).sauvegardes || []; }
+  catch (e) { zone.innerHTML = `<p>${esc(e.statut ? raisonRefus(e, "réessaie plus tard.") : "Boîte injoignable : il faut du réseau pour voir ce qu'elle garde.")}</p>`; return; }
+  // pas la sienne (ses coches sont déjà ici), ni les essais faits depuis le PC
+  const autres = liste.filter((s) => s.recue_le && s.tel !== svLire(SV_TEL) && !s.tel.startsWith("essai-"));
+  zone.innerHTML = autres.length ? `<p>Choisis la sauvegarde à reprendre :</p>` + autres.map((s, i) =>
+    `<button class="reprise" type="button" data-i="${i}"><b>${esc(animaux(s.coches))}</b><span>envoyée le ${esc(momentFr(s.recue_le))}</span>${s.encours ? `<span>voyage en cours : ${esc(nomCarnet(s.encours))}</span>` : ""}</button>`).join("")
+    : `<p>${liste.length ? "Dans la boîte, il n'y a que celle de ce téléphone." : "La boîte n'a pas encore de sauvegarde."}</p>`;
+  zone.querySelectorAll(".reprise").forEach((b) => b.onclick = () => reprendreDeLaBoite(autres[b.dataset.i]));
+}
+async function reprendreDeLaBoite(s) {
+  if (!accordReprise(s.coches, "envoyée le " + momentFr(s.recue_le))) return;
+  direReprise("Reprise en cours…");
+  let d = null, souci = "Boîte injoignable : il faut du réseau.";
+  try { d = await appelBoite("GET", "/sauvegardes/" + s.tel); } catch (e) { if (e.statut) souci = raisonRefus(e, "réessaie plus tard."); }
+  if (d) await reprendre(d, "", true); else direReprise(souci);   // pas de réponse, ou réponse coupée en route
+}
+const accordReprise = (n, quand) => confirm(`Reprendre cette sauvegarde (${animaux(n)}${quand ? ", " + quand : ""}) ?\n\nSes coches s'ajoutent à celles de ce téléphone. Ça ne s'annule pas.`);
+async function reprendre(d, quand, dejaConfirme) {
+  if (!d || d.appli !== "carnet" || !d.vus || typeof d.vus !== "object" || Array.isArray(d.vus)) return direReprise("Ce fichier n'est pas une sauvegarde valide.");
+  if (!dejaConfirme && !accordReprise(Object.keys(d.vus).length, quand)) return;
+  const { ajoutes, notes, autresNotes, inconnus } = reprendreObservations(d.vus);
+  if (d.encours && !enCours && CARNETS.some((c) => c.id === d.encours)) definirEnCours(d.encours);
+  const { reprises, ratees } = await restaurerPhotos(d.photos);
+  const bilan = [ajoutes && pluriel(ajoutes, "observation"), notes && pluriel(notes, "note"), reprises && pluriel(reprises, "photo")].filter(Boolean).join(", ");
+  const deCote = [
+    autresNotes && (autresNotes > 1 ? autresNotes + " notes différentes (celles d'ici sont gardées)" : "1 note différente (celle d'ici est gardée)"),
+    inconnus && animaux(inconnus) + (inconnus > 1 ? " inconnus" : " inconnu") + " de cette version",
+    ratees && pluriel(ratees, "photo") + (ratees > 1 ? " (abîmées" : " (abîmée") + ", ou plus de place)",
+  ].filter(Boolean).join(", ");
+  if (document.getElementById("restaure")) reglages();   // volet refermé, nombre d'animaux à jour
+  direReprise((bilan ? "Récupéré : " + bilan + "." : deCote ? "Rien à ajouter." : "Rien à ajouter : ce téléphone avait déjà tout.") + (deCote ? " Laissé de côté : " + deCote + "." : ""));
 }
 
 /* ---------- au démarrage et au retour dans l'appli ---------- */
